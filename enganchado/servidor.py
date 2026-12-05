@@ -25,6 +25,8 @@ from fastapi.responses import FileResponse, StreamingResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel
 
+import combinar
+import huella
 from orden import AUDIO, archivos_ordenados, id_de, sin_id
 
 import rutas
@@ -106,6 +108,7 @@ def ruta_lista(n: str) -> Path: return RAIZ / "sets" / f"{n}.txt"
 def ruta_titulos(n: str) -> Path: return RAIZ / "sets" / f"{n}.titulos.json"
 def ruta_receta(n: str) -> Path: return RAIZ / "recetas" / f"{n}.json"
 def carpeta_musica(n: str) -> Path: return RAIZ / "musica" / n
+def ruta_salida(n: str) -> Path: return RAIZ / "salida" / f"{n}.m4a"
 def ruta_orden(n: str) -> Path: return carpeta_musica(n) / "_orden.txt"
 
 
@@ -284,7 +287,8 @@ def borrar_audio(n: str, vid: str | None, ids_restantes: list[str | None]) -> No
 
 def estado_de(n: str) -> dict:
     filas = filas_de(n)
-    salida = RAIZ / "salida" / f"{n}.m4a"
+    salida = ruta_salida(n)
+    receta = leer_receta(n) or {}
     return {
         "nombre": n,
         "en_lista": len(filas),
@@ -292,6 +296,10 @@ def estado_de(n: str) -> dict:
         "analizados": sum(f["analizado"] for f in filas),
         "tiene_receta": ruta_receta(n).exists(),
         "tiene_salida": salida.exists(),
+        # Si NO esta al dia, la mezcla en disco tiene otros temas u otros
+        # tramos que la receta de ahora: se puede escuchar, pero es vieja.
+        "salida_al_dia": huella.al_dia(salida, receta.get("temas", []),
+                                       receta.get("crossfade_seg", combinar.CRUCE_POR_DEFECTO)),
         "salida_mb": round(salida.stat().st_size / 1024 / 1024, 1) if salida.exists() else 0,
         "tiene_stems": (RAIZ / "salida" / f"{n}-stems").is_dir(),
     }
@@ -338,12 +346,111 @@ def borrar_set(nombre: str, todo: bool = True):
         sacar(p)
     if todo:
         sacar(carpeta_musica(nombre))
-        for sufijo in (".m4a", ".cruces.json", "-preview.m4a", "-stems.zip", "-stems"):
+        for sufijo in (".m4a", ".cruces.json", ".huella.txt", "-preview.m4a",
+                       "-stems.zip", "-stems"):
             sacar(RAIZ / "salida" / f"{nombre}{sufijo}")
 
     if not borrados:
         raise HTTPException(404, f"No habia nada de '{nombre}'")
     return {"borrados": borrados}
+
+
+# ========================================================== combinar
+
+
+def recetas_con_audio(sets: set[str]) -> dict[str, dict]:
+    """La receta de cada set, con solo los temas que hoy tienen audio.
+
+    El `archivo` se reapunta al que esta REALMENTE en disco: la receta puede
+    nombrar un archivo renombrado desde entonces, y el ID es la identidad
+    del tema (ver el modelo arriba).
+    """
+    recetas = {}
+    for n in sets:
+        validar(n)
+        receta = leer_receta(n)
+        if receta is None:
+            continue
+        audios = audios_por_id(n)
+        recetas[n] = {**receta, "temas": [
+            {**t, "archivo": rel(audios[t["id"]])}
+            for t in receta.get("temas", []) if t.get("id") and t["id"] in audios
+        ]}
+    return recetas
+
+
+@app.get("/api/temas-analizados")
+def temas_analizados():
+    """Los temas con tramo ya ajustado de TODOS los enganchados.
+
+    Es lo que se puede combinar: uno sin analizar no tiene tramo que
+    heredar, y uno sin audio en disco no se puede copiar.
+    """
+    carpeta = RAIZ / "sets"
+    if not carpeta.is_dir():
+        return []
+    nombres = {p.stem for p in carpeta.glob("*.txt") if NOMBRE_OK.match(p.stem)}
+    recetas = recetas_con_audio(nombres)
+
+    salida = []
+    for n in sorted(nombres):
+        temas = recetas.get(n, {}).get("temas", [])
+        if not temas:
+            continue
+        salida.append({"nombre": n, "temas": [{
+            "set": n,
+            "id": t["id"],
+            "titulo": t["titulo"],
+            "bpm": t.get("bpm"),
+            "largo": round(float(t["fin"]) - float(t["inicio"]), 1),
+        } for t in temas]})
+    return salida
+
+
+class TemaDeOtro(BaseModel):
+    set: str
+    id: str
+
+
+class Combinar(BaseModel):
+    nombre: str
+    temas: list[TemaDeOtro]
+
+
+@app.post("/api/combinar")
+def combinar_sets(body: Combinar):
+    """Arma un enganchado nuevo con temas de otros, heredando sus tramos.
+
+    El resultado es un enganchado NORMAL: se reordena, se re-tramea, se arma
+    y se borra como cualquiera, porque el audio se copia a su carpeta en vez
+    de apuntar a la del origen. El por que, en combinar.py.
+    """
+    nombre = validar(body.nombre.strip())
+    if ruta_lista(nombre).exists():
+        raise HTTPException(409, f"El enganchado '{nombre}' ya existe")
+
+    recetas = recetas_con_audio({t.set for t in body.temas})
+    plan = combinar.plan(recetas, [(t.set, t.id) for t in body.temas], nombre)
+    if not plan["ids"]:
+        raise HTTPException(400, "Ninguno de esos temas esta analizado y bajado")
+
+    # El audio PRIMERO: aplicar() deja en la receta solo los temas cuyo
+    # archivo ya esta en la carpeta del set.
+    carpeta_musica(nombre).mkdir(parents=True, exist_ok=True)
+    for origen, destino in plan["copias"]:
+        shutil.copy2(RAIZ / origen, RAIZ / destino)
+
+    omitidos = set(plan["omitidos"])
+    usados = sorted({t.set for t in body.temas if (t.set, t.id) not in omitidos})
+
+    ruta_titulos(nombre).parent.mkdir(parents=True, exist_ok=True)
+    ruta_titulos(nombre).write_text(
+        json.dumps(plan["titulos"], indent=2, ensure_ascii=False), encoding="utf-8")
+    escribir_receta(nombre, plan["receta"])
+    aplicar(nombre, [f"# Enganchado {nombre}: temas de {', '.join(usados)}"],
+            plan["lineas"], plan["ids"])
+
+    return {**estado_de(nombre), "omitidos": len(plan["omitidos"])}
 
 
 # ============================================================ buscar
@@ -575,7 +682,7 @@ def audio_fuente(nombre: str, indice: int):
 @app.get("/api/sets/{nombre}/salida")
 def audio_salida(nombre: str, descargar: bool = False):
     validar(nombre)
-    archivo = RAIZ / "salida" / f"{nombre}.m4a"
+    archivo = ruta_salida(nombre)
     if not archivo.exists():
         raise HTTPException(404, "Todavia no se armo el enganchado")
     if descargar:

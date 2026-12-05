@@ -203,6 +203,14 @@ async function cargarSets () {
   pintarListaSets()
 }
 
+/**
+ * El pie de cada enganchado en la lista. "rearmá" cuando el m4a en disco
+ * tiene otros temas u otros tramos que la receta de ahora: se puede
+ * escuchar, pero no es lo que la lista dice hoy.
+ */
+const resumenSet = (s) => `${s.descargados}/${s.en_lista} bajados` +
+  (s.tiene_salida ? (s.salida_al_dia ? ' · armado' : ' · rearmá') : '')
+
 function pintarListaSets () {
   const ul = $('#lista-sets')
   ul.innerHTML = ''
@@ -211,7 +219,7 @@ function pintarListaSets () {
     li.innerHTML = `
       <button class="abrir ${s.nombre === estado.set ? 'actual' : ''}">
         ${escapar(s.nombre)}
-        <small>${s.descargados}/${s.en_lista} bajados${s.tiene_salida ? ' · armado' : ''}</small>
+        <small>${resumenSet(s)}</small>
       </button>
       <button class="icono borrar" aria-label="Borrar">
         <svg viewBox="0 0 24 24"><path d="M4 7h16M10 11v6M14 11v6M6 7l1 13h10l1-13M9 7V4h6v3"/></svg>
@@ -232,7 +240,7 @@ function pintarListaSets () {
     li.innerHTML = `
       <button class="abrir">
         <span>${escapar(s.nombre)}</span>
-        <small>${s.descargados}/${s.en_lista} bajados${s.tiene_salida ? ' · armado' : ''}</small>
+        <small>${resumenSet(s)}</small>
       </button>
       <button class="icono borrar" aria-label="Borrar">
         <svg viewBox="0 0 24 24"><path d="M4 7h16M10 11v6M14 11v6M6 7l1 13h10l1-13M9 7V4h6v3"/></svg>
@@ -279,8 +287,12 @@ function mostrarBienvenida () {
   pintarListaSets()
 }
 
+// Las mismas reglas que valida el server: letras, numeros, - y _.
+const limpiarNombre = (n) =>
+  String(n ?? '').trim().replace(/\s+/g, '-').replace(/[^A-Za-z0-9_-]/g, '')
+
 async function crearSet (nombre) {
-  nombre = nombre.trim().replace(/\s+/g, '-').replace(/[^A-Za-z0-9_-]/g, '')
+  nombre = limpiarNombre(nombre)
   if (!nombre) return avisar('Poné un nombre con letras o números')
   try {
     await api('/api/sets', { method: 'POST', body: JSON.stringify({ nombre }) })
@@ -325,6 +337,122 @@ async function actualizarYtdlp () {
 }
 $('#actualizar-ytdlp').onclick = actualizarYtdlp
 $('#lateral-ytdlp').onclick = actualizarYtdlp
+
+// ============================================================ combinar
+
+/**
+ * Armar un enganchado nuevo con temas de los que ya hay.
+ *
+ * El orden del enganchado nuevo es el que se ve en la hoja (enganchado por
+ * enganchado, cada uno en su propio orden), no el orden en que se tildo:
+ * lo que se ve es mas facil de predecir que lo que se recuerda.
+ */
+const combinando = { grupos: [], claves: new Set() }
+
+const elegidosCombinar = () => combinando.grupos.flatMap(
+  (g) => g.temas.filter((t) => combinando.claves.has(`${t.set}|${t.id}`)))
+
+async function abrirCombinar () {
+  $('#hoja-sets').close()
+  combinando.claves = new Set()
+  $('#combinar-nombre').value = ''
+  try {
+    combinando.grupos = await api('/api/temas-analizados')
+  } catch (e) { return avisar(e.message) }
+
+  if (!combinando.grupos.length) {
+    return avisar('Todavía no hay temas analizados en ningún enganchado')
+  }
+  pintarCombinar()
+  $('#hoja-combinar').showModal()
+}
+
+function pintarCombinar () {
+  const cont = $('#combinar-grupos')
+  cont.innerHTML = ''
+
+  for (const g of combinando.grupos) {
+    const bloque = document.createElement('section')
+    bloque.className = 'grupo-combinar'
+    bloque.innerHTML = `
+      <header>
+        <strong>${escapar(g.nombre)}</strong>
+        <button class="texto chico todos">Todos</button>
+      </header>
+      <ul class="lista"></ul>`
+
+    const ul = bloque.querySelector('ul')
+    for (const t of g.temas) {
+      const clave = `${t.set}|${t.id}`
+      const li = document.createElement('li')
+      li.innerHTML = `
+        <input type="checkbox" id="c-${escapar(clave)}">
+        <label for="c-${escapar(clave)}">
+          <span class="t">${escapar(t.titulo)}</span>
+          <span class="m">${t.bpm ? `${Math.round(t.bpm)} BPM` : ''} · ${segundos(t.largo)}</span>
+        </label>`
+      const caja = li.querySelector('input')
+      caja.checked = combinando.claves.has(clave)
+      caja.onchange = () => {
+        if (caja.checked) combinando.claves.add(clave)
+        else combinando.claves.delete(clave)
+        li.classList.toggle('elegido', caja.checked)
+        refrescarResumenCombinar()
+      }
+      li.classList.toggle('elegido', caja.checked)
+      ul.appendChild(li)
+    }
+
+    bloque.querySelector('.todos').onclick = () => {
+      // el boton alterna: si ya estaban todos, los suelta
+      const faltaAlguno = g.temas.some((t) => !combinando.claves.has(`${t.set}|${t.id}`))
+      for (const t of g.temas) {
+        const clave = `${t.set}|${t.id}`
+        if (faltaAlguno) combinando.claves.add(clave)
+        else combinando.claves.delete(clave)
+      }
+      pintarCombinar()
+    }
+    cont.appendChild(bloque)
+  }
+  refrescarResumenCombinar()
+}
+
+function refrescarResumenCombinar () {
+  const elegidos = elegidosCombinar()
+  const largo = elegidos.reduce((s, t) => s + t.largo, 0)
+  const boton = $('#combinar-crear')
+  boton.disabled = !elegidos.length
+  boton.textContent = elegidos.length
+    ? `Crear con ${elegidos.length} temas · ~${Math.max(1, Math.round(largo / 60))} min`
+    : 'Elegí al menos un tema'
+}
+
+$('#lateral-combinar').onclick = abrirCombinar
+$('#abrir-combinar').onclick = abrirCombinar
+$('#cerrar-combinar').onclick = () => $('#hoja-combinar').close()
+
+$('#combinar-crear').onclick = async () => {
+  const nombre = limpiarNombre($('#combinar-nombre').value)
+  if (!nombre) return avisar('Poné un nombre con letras o números')
+
+  const temas = elegidosCombinar().map((t) => ({ set: t.set, id: t.id }))
+  if (!temas.length) return avisar('Elegí al menos un tema')
+
+  try {
+    const e = await api('/api/combinar', {
+      method: 'POST', body: JSON.stringify({ nombre, temas }),
+    })
+    $('#hoja-combinar').close()
+    await cargarSets()
+    // cae en Tramos: los tramos ya vienen hechos, lo que falta es revisarlos
+    panelActual = 'tramos'
+    await abrirSet(nombre)
+    avisar(e.omitidos
+      ? `${e.nombre}: ${e.en_lista} temas (${e.omitidos} repetidos quedaron afuera)`
+      : `${e.nombre}: ${e.en_lista} temas con sus tramos`)
+  } catch (err) { avisar(err.message) }
+}
 
 // ================================================================ temas
 
@@ -381,7 +509,9 @@ function pintarFilas () {
 }
 
 async function recargar () {
-  await Promise.all([cargarFilas(), cargarReceta()])
+  // cargarSets tambien: quitar o mover un tema deja vieja la mezcla armada,
+  // y eso se mira en estado.sets
+  await Promise.all([cargarFilas(), cargarReceta(), cargarSets()])
   if (panelActual === 'tramos') pintarTramos()
   if (panelActual === 'armar') pintarArmar()
 }
@@ -404,7 +534,6 @@ $('#btn-agregar').onclick = () => abrirBuscador(null)
 $('#btn-bajar').onclick = async () => {
   await correrTarea(`/api/sets/${estado.set}/bajar`, {}, 'Bajando')
   await recargar()
-  await cargarSets()
 }
 
 // ------------------------------------------------------- texto crudo
@@ -615,6 +744,11 @@ function guardarRecetaPronto () {
     if (!estado.receta) return
     api(`/api/sets/${estado.set}/receta`, {
       method: 'PUT', body: JSON.stringify(estado.receta),
+    }).then(async () => {
+      // mover un tramo deja vieja la mezcla ya armada: que el panel Armar
+      // lo sepa sin esperar a que se recargue por otro motivo
+      await cargarSets()
+      if (panelActual === 'armar') pintarArmar()
     }).catch((e) => avisar(`No pude guardar: ${e.message}`))
   }, 500)
 }
@@ -911,6 +1045,8 @@ function pintarArmar () {
 
   const s = estado.sets.find((x) => x.nombre === estado.set)
   $('#reproductor').hidden = !s?.tiene_salida
+  // Lo que suena no es lo que la lista dice: hay que rearmar para que lo sea.
+  $('#mezcla-vieja').hidden = !s?.tiene_salida || s.salida_al_dia
   $('#descargar-zip').hidden = !s?.tiene_stems
   $('#descargar-zip').href = `/api/sets/${estado.set}/zip`
 }
@@ -924,23 +1060,17 @@ $('#cruce').oninput = (e) => {
 }
 
 /**
- * Donde arranca cada transicion dentro de la mezcla: cada tramo se escribe
- * menos su cola de cruce, asi que el tema siguiente entra exactamente cuando
- * termina el largo visible del anterior.
- */
-/**
- * Donde quedo cada cruce: lo anota el render al armar la mezcla. La cuenta
- * desde la receta queda solo para mezclas viejas, que no lo tienen.
+ * Donde quedo cada cruce, segun lo anoto el render al armar la mezcla.
+ *
+ * Sin archivo no hay flechas. Deducirlos de la receta parecia un buen
+ * respaldo para mezclas viejas, pero la receta de ahora describe OTRA
+ * mezcla: los saltos caian lejos de la transicion. Una flecha que miente
+ * es peor que una flecha apagada.
  */
 async function crucesReales () {
   try {
-    return (await api(`/api/sets/${estado.set}/cruces`)) ?? calcularCruces()
-  } catch { return calcularCruces() }
-}
-
-function calcularCruces () {
-  let t = 0
-  return temas().slice(0, -1).map((x) => (t += x.fin - x.inicio))
+    return (await api(`/api/sets/${estado.set}/cruces`)) ?? []
+  } catch { return [] }
 }
 
 $('#btn-armar').onclick = async () => {

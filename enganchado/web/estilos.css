@@ -323,6 +323,39 @@ dialog.hoja::backdrop { background: rgba(0, 0, 0, .55); }
        max-height: 50vh; overflow: auto; font: 12px/1.6 ui-monospace, Consolas, monospace;
        color: var(--tenue); white-space: pre-wrap; }
 
+/* ============================================================== combinar */
+
+#combinar-grupos { overflow-y: auto; flex: 1; min-height: 0; margin-top: 8px; }
+
+.grupo-combinar + .grupo-combinar { margin-top: 14px; }
+.grupo-combinar header {
+  position: sticky; top: 0; z-index: 1;
+  display: flex; align-items: center; justify-content: space-between; gap: 8px;
+  padding: 6px 4px; background: var(--panel); border-bottom: 1px solid var(--borde);
+}
+.grupo-combinar header strong { color: var(--acento); font-size: 14px; }
+.grupo-combinar .todos { min-height: 32px; padding: 0 10px; }
+.grupo-combinar li { display: flex; align-items: center; gap: 10px;
+                     padding: 6px; border-radius: 10px; }
+.grupo-combinar li.elegido { background: rgba(255, 179, 64, .12); }
+.grupo-combinar label { display: flex; flex: 1; min-width: 0; gap: 10px;
+                        align-items: center; cursor: pointer; }
+.grupo-combinar .t { flex: 1; min-width: 0; font-size: 14px;
+                     white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.grupo-combinar .m { color: var(--tenue); font-size: 12px; white-space: nowrap; flex: none; }
+.grupo-combinar input[type=checkbox] { width: 22px; height: 22px; min-height: 0;
+                                       accent-color: var(--acento); flex: none; }
+
+/* Una mezcla que ya no coincide con la lista: se puede escuchar, pero
+   avisar que es vieja es la unica forma de no mentir con lo que suena. */
+.vieja {
+  margin: 0; padding: 8px 10px; border-radius: 8px;
+  background: rgba(248, 113, 113, .12);
+  border: 1px solid rgba(248, 113, 113, .35);
+  color: var(--texto);
+}
+.vieja[hidden] { display: none; }
+
 /* ================================================================= aviso */
 
 #aviso {

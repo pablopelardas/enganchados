@@ -26,6 +26,7 @@ for flujo in (sys.stdout, sys.stderr):
     except AttributeError:
         pass
 
+import huella
 # La raiz de los DATOS: el repo al correr desde el codigo, o
 # Documentos/Enganchados en la app empaquetada. Ver rutas.py.
 from rutas import DATOS as RAIZ
@@ -257,6 +258,9 @@ def mezclar(temas, salida, crossfade):
         ])
         # Donde quedo cada cruce, para que el reproductor salte ahi.
         archivo_cruces(salida).write_text(json.dumps(cruces_de(largos, crossfade)), encoding="utf-8")
+        # Y de QUE receta salio esta mezcla: sin esto, editar la lista deja
+        # el m4a viejo en disco pasando por actual (ver huella.py).
+        huella.anotar(salida, temas, crossfade)
         return sum(largos) - d * (len(largos) - 1)
     finally:
         shutil.rmtree(tmp, ignore_errors=True)

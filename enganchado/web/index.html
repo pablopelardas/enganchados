@@ -33,6 +33,7 @@
         <svg viewBox="0 0 24 24"><path d="M12 5v14M5 12h14"/></svg>
       </button>
     </form>
+    <button id="lateral-combinar" class="texto ancho">Combinar enganchados…</button>
     <div class="lateral-pie">
       <div id="lateral-carpeta" class="carpeta-datos" hidden>
         <span class="tenue chico">Tus enganchados se guardan en</span>
@@ -156,6 +157,10 @@
 
       <div id="reproductor" class="tarjeta" hidden>
         <strong>Escuchar el resultado</strong>
+        <p id="mezcla-vieja" class="vieja chico" hidden>
+          Esta mezcla es de antes: tiene otros temas u otros tramos que la
+          lista de ahora. Armala de nuevo para escuchar lo último.
+        </p>
         <input id="mezcla-pos" type="range" min="0" max="1" step="0.1" value="0">
         <div class="tiempos mono tenue chico">
           <span id="mezcla-ahora">0:00</span><span id="mezcla-total">0:00</span>
@@ -235,6 +240,7 @@
         <svg viewBox="0 0 24 24"><path d="M12 5v14M5 12h14"/></svg>
       </button>
     </form>
+    <button id="abrir-combinar" class="texto ancho">Combinar enganchados…</button>
     <hr>
     <div id="carpeta-datos" class="carpeta-datos" hidden>
       <span class="tenue chico">Tus enganchados se guardan en</span>
@@ -246,6 +252,26 @@
     </div>
     <button id="actualizar-ytdlp" class="texto ancho">Actualizar yt-dlp</button>
     <button id="cerrar-sets" class="texto ancho">Cerrar</button>
+  </div>
+</dialog>
+
+<!-- ====================================================== combinar -->
+<dialog id="hoja-combinar" class="hoja">
+  <div class="hoja-cuerpo">
+    <div class="hoja-agarre"></div>
+    <h3>Combinar enganchados</h3>
+    <p class="tenue chico">
+      Elegí temas de los que ya tenés: vienen con su tramo y su BPM ya
+      ajustados, así que no hay que volver a analizar nada. Van en el orden
+      en que se ven acá, y después los reordenás en Tramos.
+    </p>
+    <input id="combinar-nombre" placeholder="nombre del nuevo, ej: fiesta-finde"
+           autocomplete="off">
+    <div id="combinar-grupos"></div>
+    <div class="hoja-pie">
+      <button id="combinar-crear" class="primario ancho grande"></button>
+      <button id="cerrar-combinar" class="texto ancho">Cancelar</button>
+    </div>
   </div>
 </dialog>
 
